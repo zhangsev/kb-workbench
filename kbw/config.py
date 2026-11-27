@@ -45,6 +45,8 @@ class Config:
     idle_timeout: float
     llmwiki: dict
     codegraph: dict
+    route_batch_size: int = 6
+    search_code_timeout: float = 25.0
 
     @property
     def wiki_pages_dir(self) -> Path | None:
@@ -125,6 +127,11 @@ def load_config(explicit: str | None = None) -> Config:
     if len(set(names)) != len(names):
         raise ValueError("duplicate repo names in config")
     offline = bool(raw.get("offline", False)) or os.environ.get("KBW_OFFLINE") == "1"
+    route_batch_size = max(1, int(os.environ.get("KBW_ROUTE_BATCH_SIZE") or search.get("route_batch_size", 6)))
+    search_code_timeout = float(
+        os.environ.get("KBW_SEARCH_CODE_TIMEOUT")
+        or timeouts.get("search_code_seconds", search.get("timeout_seconds", 25))
+    )
     return Config(
         file=file, data_dir=p(raw.get("data_dir", ".kbw")), offline=offline,
         wiki_root=p(kn["wiki_root"]) if kn.get("wiki_root") else None,
@@ -141,6 +148,8 @@ def load_config(explicit: str | None = None) -> Config:
         start_timeout=float(timeouts.get("start_seconds", 30)),
         idle_timeout=float(timeouts.get("idle_seconds", 300)),
         llmwiki=down.get("llmwiki") or {}, codegraph=down.get("codegraph") or {},
+        route_batch_size=route_batch_size,
+        search_code_timeout=search_code_timeout,
     )
 
 

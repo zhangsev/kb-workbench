@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -33,6 +34,67 @@ def run(cmd: list[str], cwd: str | Path | None = None, timeout: float = 30,
     return subprocess.run(cmd, cwd=cwd, timeout=timeout, env=env, capture_output=True,
                           text=True, encoding="utf-8", errors="replace",
                           stdin=subprocess.DEVNULL)
+
+
+def kill_proc(proc: subprocess.Popen) -> None:
+    """Terminate a child process (and its process group on POSIX) immediately."""
+    if proc.poll() is not None:
+        return
+    if os.name != "nt":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    else:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def run_proc(cmd: list[str], cwd: str | Path | None = None, timeout: float | None = 30,
+             env: dict | None = None, register=None, unregister=None) -> subprocess.CompletedProcess:
+    """Run a command with a strict deadline; never blocks on inherited pipes after timeout."""
+    if timeout is not None and timeout <= 0:
+        raise subprocess.TimeoutExpired(cmd, 0.0)
+    popen_kw: dict = dict(
+        cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if os.name != "nt":
+        popen_kw["start_new_session"] = True
+    proc = subprocess.Popen(cmd, **popen_kw)
+    if register is not None:
+        register(proc)
+    try:
+        out_b, err_b = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_proc(proc)
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    except BaseException:
+        kill_proc(proc)
+        raise
+    finally:
+        if unregister is not None:
+            unregister(proc)
+    return subprocess.CompletedProcess(
+        cmd, proc.returncode,
+        out_b.decode("utf-8", errors="replace"),
+        err_b.decode("utf-8", errors="replace"),
+    )
 
 
 def resolve_command(command: str, args: list[str]) -> tuple[str, list[str]] | None:
