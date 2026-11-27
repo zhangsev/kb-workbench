@@ -63,7 +63,8 @@ class Gateway:
         self.cache_misses += 1
         value = await compute()
         value["cache"] = {"hit": False, "ms": round((time.perf_counter() - t0) * 1000, 1)}
-        if not value.get("degraded"):
+        partial = bool(value.get("partial") or (value.get("search_scope") or {}).get("partial"))
+        if not value.get("degraded") and not partial:
             await asyncio.to_thread(self.store.cache_put, key, value)
         return value
 
@@ -128,7 +129,9 @@ class Gateway:
         return {"query": query, "results": merged, "degraded": degraded,
                 "fusion": "RRF over the knowledge ranking and the code ranking (ranks only, raw scores are not compared)",
                 "knowledge": None if isinstance(kn, BaseException) else {k2: kn[k2] for k2 in ("routes_used", "timings", "cache")},
-                "code": None if isinstance(cd, BaseException) else {k2: cd[k2] for k2 in ("routing", "repos_queried", "cross_service", "timings", "cache")}}
+                "code": None if isinstance(cd, BaseException) else {
+                    k2: cd[k2] for k2 in ("routing", "repos_queried", "cross_service", "search_scope", "timings", "cache")
+                    if k2 in cd}}
 
     async def status(self) -> dict:
         repos = [await asyncio.to_thread(self.code.repo_state, r) for r in self.cfg.repos]
